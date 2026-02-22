@@ -1,0 +1,176 @@
+// VEGA — Startup India Matchmaking
+// Data theme: startups, investors, match scores, connection requests.
+// Auth: JWT (httpOnly). Matching: sector + stage + ticket size.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  role      Role     // startup | investor
+  name      String?
+  avatar    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  startup       Startup?
+  investor      Investor?
+  notifications Notification[]
+}
+
+enum Role {
+  startup
+  investor
+}
+
+model Startup {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startupName  String
+  founderName  String
+  sector       String
+  stage        String   // Idea | MVP | Early Revenue | Scaling
+  fundingSought Int    // in Lakhs
+  pitch        String?  @db.Text
+  pitchDeckUrl String?
+  location     String?
+  description  String?  @db.Text
+  traction     Json?    // { revenue, users, growth }
+  useOfFunds   String?  @db.Text
+  documents         Json?      // { pitchDeck?: string, financials?: string }
+  foundedAt         DateTime?
+  profileCompletedAt DateTime? // set when user completes onboarding
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  connectionRequestsSent    ConnectionRequest[] @relation("SentByStartup")
+  connectionRequestsReceived ConnectionRequest[] @relation("ReceivedByStartup")
+  savedInvestors            SavedInvestor[]
+}
+
+model Investor {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName        String
+  firmName        String?
+  investorType    String   // Angel | VC | Family Office | Corporate VC
+  preferredSectors String[] // array of sector strings
+  ticketMin       Int      // Lakhs
+  ticketMax       Int      // Lakhs
+  preferredStages String[] // array of stage strings
+  portfolioSize   Int?
+  thesis          String?  @db.Text
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  connectionRequestsSent    ConnectionRequest[] @relation("SentByInvestor")
+  connectionRequestsReceived ConnectionRequest[] @relation("ReceivedByInvestor")
+  savedByStartups           SavedInvestor[]
+}
+
+model ConnectionRequest {
+  id          String   @id @default(cuid())
+  status      RequestStatus @default(pending)
+  fromRole    Role
+  fromStartupId String?
+  fromInvestorId String?
+  toStartupId   String?
+  toInvestorId  String?
+  message     String?  @db.Text
+  startupSender   Startup?  @relation("SentByStartup", fields: [fromStartupId], references: [id], onDelete: Cascade)
+  investorSender Investor? @relation("SentByInvestor", fields: [fromInvestorId], references: [id], onDelete: Cascade)
+  startupReceiver  Startup?  @relation("ReceivedByStartup", fields: [toStartupId], references: [id], onDelete: Cascade)
+  investorReceiver Investor? @relation("ReceivedByInvestor", fields: [toInvestorId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// Startups can "save" investors to revisit later
+model SavedInvestor {
+  id         String   @id @default(cuid())
+  startupId  String
+  investorId String
+  createdAt  DateTime @default(now())
+
+  startup  Startup  @relation(fields: [startupId], references: [id], onDelete: Cascade)
+  investor Investor @relation(fields: [investorId], references: [id], onDelete: Cascade)
+
+  @@unique([startupId, investorId])
+}
+
+enum RequestStatus {
+  pending
+  accepted
+  declined
+}
+
+// ========== CSV-backed catalog (investors.csv, startups.csv, interactions.csv) ==========
+
+model InvestorCatalog {
+  id                 String   @id @default(cuid())
+  investorId        String   @unique // e.g. IN001
+  investorName      String
+  preferredIndustry String
+  preferredStage    String
+  geographyFocus    String
+  ticketMinLakhs    Int
+  ticketMaxLakhs    Int
+  thesis            String?  @db.Text
+
+  interactions Interaction[]
+}
+
+model StartupCatalog {
+  id                  String   @id @default(cuid())
+  startupId           String   @unique // e.g. ST001
+  startupName         String
+  industry            String
+  stage               String
+  location            String
+  fundingRequiredLakhs Int
+  description         String?  @db.Text
+
+  interactions Interaction[]
+}
+
+model Interaction {
+  id              String          @id @default(cuid())
+  interactionType InteractionType
+
+  startupCatalogId  String
+  startupCatalog    StartupCatalog @relation(fields: [startupCatalogId], references: [id], onDelete: Cascade)
+  investorCatalogId String
+  investorCatalog   InvestorCatalog @relation(fields: [investorCatalogId], references: [id], onDelete: Cascade)
+
+  @@unique([startupCatalogId, investorCatalogId])
+}
+
+enum InteractionType {
+  viewed
+  shortlisted
+  contacted
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String   // recipient user id
+  type      String   // new_request, request_accepted, request_declined
+  title     String
+  message   String
+  read      Boolean  @default(false)
+  metadata  Json?    // { requestId, fromRole, fromName, etc. }
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
